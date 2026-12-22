@@ -9,6 +9,8 @@ TICKET_CATEGORY_NAME = "🎫 TICKET ACO"
 MEMBER_ROLE_NAME = "Membre"
 ROLE_EMOJI = "🛒"
 PAS_PRICE = "10€"
+PAS_AMOUNT = 10
+PAYPAL_EMAIL = "pierrelouisclemenson@gmail.com"
 CART_ALL_CHANNEL_ID = 1584963621547413545
 
 intents = discord.Intents.default()
@@ -19,6 +21,8 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 
 URL_REGEX = re.compile(r'https?://\S+')
 EXPIRE_REGEX = re.compile(r'dans\s+(\d+)\s*(minutes?|min|secondes?|sec|heures?|h)', re.IGNORECASE)
+
+claim_tracker = {}
 
 
 def extract_links(text):
@@ -54,26 +58,26 @@ class TicketButton(discord.ui.View):
     @discord.ui.button(label="📩 Ouvrir un ticket", style=discord.ButtonStyle.green, custom_id="open_ticket")
     async def open_ticket(self, interaction, button):
         guild = interaction.guild
-        for channel in guild.text_channels:
-            if channel.name == f"ticket-{interaction.user.name.lower().replace(' ', '-')}":
-                await interaction.response.send_message(f"❌ Tu as déjà un ticket ouvert : {channel.mention}", ephemeral=True)
+        for ch in guild.text_channels:
+            if ch.name == f"ticket-{interaction.user.name.lower().replace(' ', '-')}":
+                await interaction.response.send_message(f"❌ Tu as déjà un ticket ouvert : {ch.mention}", ephemeral=True)
                 return
         category = discord.utils.get(guild.categories, name=TICKET_CATEGORY_NAME)
         if not category:
             category = await guild.create_category(TICKET_CATEGORY_NAME)
-        overwrites = {
+        ow = {
             guild.default_role: discord.PermissionOverwrite(view_channel=False),
             interaction.user: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, attach_files=True, embed_links=True),
             guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True),
         }
-        admin_role = discord.utils.get(guild.roles, name="ADMIN")
-        if admin_role:
-            overwrites[admin_role] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True)
-        ticket_channel = await category.create_text_channel(name=f"ticket-{interaction.user.name.lower()}", overwrites=overwrites)
-        embed = discord.Embed(title="🎟️ Ticket ouvert", description=f"Bienvenue {interaction.user.mention} !\n\nDécris ta demande ici, un membre du staff te répondra.\n\nClique sur 🔒 pour fermer le ticket.", color=discord.Color.green())
-        embed.set_footer(text="CPL ACO - Ticket System")
-        await ticket_channel.send(embed=embed, view=CloseTicketButton())
-        await interaction.response.send_message(f"✅ Ticket créé : {ticket_channel.mention}", ephemeral=True)
+        ar = discord.utils.get(guild.roles, name="ADMIN")
+        if ar:
+            ow[ar] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True)
+        tc = await category.create_text_channel(name=f"ticket-{interaction.user.name.lower()}", overwrites=ow)
+        e = discord.Embed(title="🎟️ Ticket ouvert", description=f"Bienvenue {interaction.user.mention} !\n\nDécris ta demande ici.\n\n🔒 pour fermer.", color=discord.Color.green())
+        e.set_footer(text="CPL ACO")
+        await tc.send(embed=e, view=CloseTicketButton())
+        await interaction.response.send_message(f"✅ Ticket créé : {tc.mention}", ephemeral=True)
 
 
 class CloseTicketButton(discord.ui.View):
@@ -82,51 +86,59 @@ class CloseTicketButton(discord.ui.View):
 
     @discord.ui.button(label="🔒 Fermer le ticket", style=discord.ButtonStyle.red, custom_id="close_ticket")
     async def close_ticket(self, interaction, button):
-        embed = discord.Embed(title="🔒 Ticket fermé", description=f"Ticket fermé par {interaction.user.mention}.\nCe salon sera supprimé dans 5 secondes.", color=discord.Color.red())
-        await interaction.response.send_message(embed=embed)
+        e = discord.Embed(title="🔒 Ticket fermé", description=f"Fermé par {interaction.user.mention}.\nSuppression dans 5s.", color=discord.Color.red())
+        await interaction.response.send_message(embed=e)
         await asyncio.sleep(5)
         await interaction.channel.delete()
 
 
 class ClaimCartButton(discord.ui.View):
-    def __init__(self, cart_data="", cart_links=None):
+    def __init__(self, cart_data="", cart_links=None, ticket_qty=1):
         super().__init__(timeout=None)
         self.cart_data = cart_data
         self.cart_links = cart_links or []
+        self.ticket_qty = ticket_qty
 
     @discord.ui.button(label="🛒 Claim Cart", style=discord.ButtonStyle.green, custom_id="claim_cart")
     async def claim_cart(self, interaction, button):
         guild = interaction.guild
-        category = discord.utils.get(guild.categories, name=TICKET_CATEGORY_NAME)
-        if not category:
-            category = await guild.create_category(TICKET_CATEGORY_NAME)
-        for channel in guild.text_channels:
-            if channel.name == f"claim-{interaction.user.name.lower().replace(' ', '-')}":
-                await interaction.response.send_message(f"❌ Tu as déjà un claim ouvert : {channel.mention}", ephemeral=True)
+        cat = discord.utils.get(guild.categories, name=TICKET_CATEGORY_NAME)
+        if not cat:
+            cat = await guild.create_category(TICKET_CATEGORY_NAME)
+        for ch in guild.text_channels:
+            if ch.name == f"claim-{interaction.user.name.lower().replace(' ', '-')}":
+                await interaction.response.send_message(f"❌ Tu as déjà un claim ouvert : {ch.mention}", ephemeral=True)
                 return
-        overwrites = {
+        ow = {
             guild.default_role: discord.PermissionOverwrite(view_channel=False),
             interaction.user: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, attach_files=True, embed_links=True),
             guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True),
         }
-        admin_role = discord.utils.get(guild.roles, name="ADMIN")
-        if admin_role:
-            overwrites[admin_role] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True)
-        claim_channel = await category.create_text_channel(name=f"claim-{interaction.user.name.lower()}", overwrites=overwrites)
-        links_text = "\n".join(self.cart_links) if self.cart_links else "Aucun lien"
-        embed = discord.Embed(title="🛒 Cart Claim - CPL ACO", color=discord.Color.gold())
-        embed.add_field(name="👤 Claim par", value=interaction.user.mention, inline=False)
-        embed.add_field(name="📦 Détails du panier", value=self.cart_data or "N/A", inline=False)
-        embed.add_field(name="🔗 Lien du panier", value=links_text, inline=False)
-        embed.add_field(name="💰 PAS (commission)", value=f"**{PAS_PRICE} par ticket** (prix par billet, pas pour le lot)", inline=False)
-        embed.add_field(name="📌 Infos", value="Un admin va te contacter pour finaliser le paiement du PAS et te transmettre les billets.", inline=False)
-        embed.set_footer(text="CPL ACO - Claim System")
-        await claim_channel.send(embed=embed, view=CloseTicketButton())
+        ar = discord.utils.get(guild.roles, name="ADMIN")
+        if ar:
+            ow[ar] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True)
+        cc = await cat.create_text_channel(name=f"claim-{interaction.user.name.lower()}", overwrites=ow)
+        lt = "\n".join(self.cart_links) if self.cart_links else "Aucun lien"
+        tp = PAS_AMOUNT * self.ticket_qty
+        uid = interaction.user.id
+        if uid not in claim_tracker:
+            claim_tracker[uid] = {"tickets": 0, "total_pas": 0}
+        claim_tracker[uid]["tickets"] += self.ticket_qty
+        claim_tracker[uid]["total_pas"] += tp
+        e = discord.Embed(title="🛒 Cart Claim - CPL ACO", color=discord.Color.gold())
+        e.add_field(name="👤 Claim par", value=interaction.user.mention, inline=False)
+        e.add_field(name="📦 Détails", value=self.cart_data or "N/A", inline=False)
+        e.add_field(name="🔗 Lien du panier", value=lt, inline=False)
+        e.add_field(name="💰 PAS à payer", value=f"**{PAS_PRICE} x {self.ticket_qty} ticket(s) = {tp}€**\n*(par billet, pas pour le lot)*", inline=False)
+        e.add_field(name="💳 Paiement", value=f"Envoie **{tp}€** sur PayPal à :\n📧 `{PAYPAL_EMAIL}`\n\nEnvoie la preuve de paiement ici.", inline=False)
+        e.add_field(name="⚠️", value="**Pas de paiement = pas de billets.**", inline=False)
+        e.set_footer(text="CPL ACO - Claim System")
+        await cc.send(embed=e, view=CloseTicketButton())
         button.disabled = True
         button.label = f"✅ Claimed par {interaction.user.name}"
         button.style = discord.ButtonStyle.gray
         await interaction.message.edit(view=self)
-        await interaction.response.send_message(f"✅ Cart claim ouvert : {claim_channel.mention}", ephemeral=True)
+        await interaction.response.send_message(f"✅ Cart claim ouvert : {cc.mention}", ephemeral=True)
 
 
 @bot.event
@@ -142,91 +154,88 @@ async def on_message(message):
     if message.author == bot.user:
         return
     if message.channel.id == CART_ALL_CHANNEL_ID and (message.webhook_id or message.author.bot):
-        original_content = message.content or ""
-        all_links = extract_links(original_content)
-        event_name = ""
-        venue = ""
-        date = ""
-        category = ""
-        price = ""
-        qty = ""
-        tickets = ""
-        expire_seconds = None
-        expire_text = ""
-        full_text = original_content
+        oc = message.content or ""
+        al = extract_links(oc)
+        en = ""
+        ve = ""
+        da = ""
+        ca = ""
+        pr = ""
+        qt = ""
+        qi = 1
+        ti = ""
+        es = None
+        et = ""
+        ft = oc
         for emb in message.embeds:
             if emb.title:
-                event_name = emb.title
+                en = emb.title
             for field in emb.fields:
                 fn = field.name.lower().strip()
                 fv = str(field.value)
-                full_text += " " + fv
+                ft += " " + fv
                 if fn == "event":
-                    event_name = fv
+                    en = fv
                 elif fn == "venue":
-                    venue = fv
+                    ve = fv
                 elif fn == "date":
-                    date = fv
+                    da = fv
                 elif "catégorie" in fn or "categorie" in fn:
-                    category = fv
+                    ca = fv
                 elif fn == "prix" or fn == "price":
-                    price = fv
+                    pr = fv
                 elif "quantité" in fn or "quantite" in fn or fn == "qty":
-                    qty = fv
+                    qt = fv
+                    try:
+                        qi = int(re.search(r'\d+', fv).group())
+                    except Exception:
+                        qi = 1
                 elif fn == "tickets":
-                    tickets = fv
+                    ti = fv
                 elif "lien" in fn:
-                    all_links.extend(extract_links(fv))
+                    al.extend(extract_links(fv))
                 elif "expire" in fn:
-                    expire_text = fv
+                    et = fv
             if emb.description:
-                all_links.extend(extract_links(emb.description))
-                full_text += " " + emb.description
-        if not expire_text:
-            expire_seconds = parse_expire_seconds(full_text)
-        else:
-            expire_seconds = parse_expire_seconds(expire_text)
+                al.extend(extract_links(emb.description))
+                ft += " " + emb.description
+        es = parse_expire_seconds(et) if et else parse_expire_seconds(ft)
         try:
             await message.delete()
         except Exception:
             pass
-        embed = discord.Embed(color=0x2ecc71)
-        if event_name:
-            embed.title = f"🎫 {event_name}"
-        else:
-            embed.title = "🎫 Nouveau Panier"
-        desc_lines = []
-        if date:
-            desc_lines.append(f"📅 **Date :** {date}")
-        if venue:
-            desc_lines.append(f"📍 **Lieu :** {venue}")
-        if category:
-            desc_lines.append(f"🏷️ **Catégorie :** {category}")
-        if price:
-            desc_lines.append(f"💶 **Prix du billet :** {price}")
-        if qty:
-            desc_lines.append(f"🔢 **Quantité :** {qty}")
-        if tickets:
-            desc_lines.append(f"🎟️ **Places :** {tickets}")
-        if expire_seconds:
-            mins = expire_seconds // 60
-            if mins > 0:
-                desc_lines.append(f"⏳ **Expire dans :** {mins} min")
-            else:
-                desc_lines.append(f"⏳ **Expire dans :** {expire_seconds} sec")
-        desc_lines.append("")
-        desc_lines.append(f"━━━━━━━━━━━━━━━━━━━━")
-        desc_lines.append(f"💰 **PAS : {PAS_PRICE} par ticket**")
-        desc_lines.append(f"*(prix par billet, pas pour le lot)*")
-        desc_lines.append("")
-        desc_lines.append("⚠️ **En cliquant sur Claim Cart, tu t'engages à payer le PAS pour chaque billet du panier.**")
-        embed.description = "\n".join(desc_lines)
-        embed.set_footer(text="CPL ACO")
-        cart_data_str = "\n".join([l for l in desc_lines if l.strip() and "━" not in l])
-        view = ClaimCartButton(cart_data=cart_data_str, cart_links=all_links)
-        bot_msg = await message.channel.send(embed=embed, view=view)
-        if expire_seconds and expire_seconds > 0:
-            asyncio.create_task(auto_delete(bot_msg, expire_seconds))
+        tp = PAS_AMOUNT * qi
+        e = discord.Embed(color=0x2ecc71)
+        e.title = f"🎫 {en}" if en else "🎫 Nouveau Panier"
+        dl = []
+        if da:
+            dl.append(f"📅 **Date :** {da}")
+        if ve:
+            dl.append(f"📍 **Lieu :** {ve}")
+        if ca:
+            dl.append(f"🏷️ **Catégorie :** {ca}")
+        if pr:
+            dl.append(f"💶 **Prix du billet :** {pr}")
+        if qt:
+            dl.append(f"🔢 **Quantité :** {qt}")
+        if ti:
+            dl.append(f"🎟️ **Places :** {ti}")
+        if es:
+            mn = es // 60
+            dl.append(f"⏳ **Expire dans :** {mn} min" if mn > 0 else f"⏳ **Expire dans :** {es} sec")
+        dl.append("")
+        dl.append("━━━━━━━━━━━━━━━━━━━━")
+        dl.append(f"💰 **PAS : {PAS_PRICE} par ticket = {tp}€ total**")
+        dl.append("*(prix par billet, pas pour le lot)*")
+        dl.append("")
+        dl.append("⚠️ **En cliquant sur Claim Cart, tu t'engages à payer le PAS pour chaque billet.**")
+        e.description = "\n".join(dl)
+        e.set_footer(text="CPL ACO")
+        cd = "\n".join([l for l in dl if l.strip() and "━" not in l])
+        view = ClaimCartButton(cart_data=cd, cart_links=al, ticket_qty=qi)
+        bm = await message.channel.send(embed=e, view=view)
+        if es and es > 0:
+            asyncio.create_task(auto_delete(bm, es))
         return
     await bot.process_commands(message)
 
@@ -234,28 +243,78 @@ async def on_message(message):
 @bot.command(name="ticket")
 @commands.has_permissions(administrator=True)
 async def setup_ticket(ctx):
-    embed = discord.Embed(title="🎫 Système de Tickets - CPL ACO", description="Besoin d'aide ? Clique sur le bouton ci-dessous pour ouvrir un ticket privé.\n\nUn membre du staff te répondra dès que possible.", color=discord.Color.blue())
-    embed.set_footer(text="CPL ACO")
+    e = discord.Embed(title="🎫 Tickets - CPL ACO", description="Clique pour ouvrir un ticket privé.", color=discord.Color.blue())
+    e.set_footer(text="CPL ACO")
     await ctx.message.delete()
-    await ctx.send(embed=embed, view=TicketButton())
+    await ctx.send(embed=e, view=TicketButton())
 
 
 @bot.command(name="roles")
 @commands.has_permissions(administrator=True)
 async def setup_roles(ctx):
-    embed = discord.Embed(title="👑 Sélection des rôles", description=f"Veuillez choisir votre rôle :\n\n{ROLE_EMOJI} — **CART**\n\nClique sur l'emoji pour obtenir le rôle • Reclique pour le retirer", color=discord.Color.purple())
-    embed.set_footer(text="CPL ACO")
+    e = discord.Embed(title="👑 Sélection des rôles", description=f"{ROLE_EMOJI} — **CART**\n\nClique pour obtenir le rôle", color=discord.Color.purple())
+    e.set_footer(text="CPL ACO")
     await ctx.message.delete()
-    msg = await ctx.send(embed=embed)
+    msg = await ctx.send(embed=e)
     await msg.add_reaction(ROLE_EMOJI)
 
 
 @bot.command(name="setpas")
 @commands.has_permissions(administrator=True)
 async def set_pas(ctx, *, price: str):
-    global PAS_PRICE
+    global PAS_PRICE, PAS_AMOUNT
     PAS_PRICE = price
+    try:
+        PAS_AMOUNT = int(re.search(r'\d+', price).group())
+    except Exception:
+        PAS_AMOUNT = 10
     await ctx.send(f"✅ PAS mis à jour : **{PAS_PRICE}** par ticket")
+
+
+@bot.command(name="facture")
+@commands.has_permissions(administrator=True)
+async def facture(ctx, member: discord.Member = None):
+    if member:
+        uid = member.id
+        if uid not in claim_tracker or claim_tracker[uid]["tickets"] == 0:
+            await ctx.send(f"❌ {member.mention} n'a aucun claim.")
+            return
+        d = claim_tracker[uid]
+        e = discord.Embed(title="💳 Facture PAS - CPL ACO", color=discord.Color.blue())
+        e.add_field(name="👤 Membre", value=member.mention, inline=False)
+        e.add_field(name="🎟️ Tickets claimés", value=f"**{d['tickets']}** ticket(s)", inline=True)
+        e.add_field(name="💰 PAS unitaire", value=f"**{PAS_PRICE}**", inline=True)
+        e.add_field(name="💶 Total à payer", value=f"**{d['total_pas']}€**", inline=False)
+        e.add_field(name="💳 PayPal", value=f"📧 `{PAYPAL_EMAIL}`", inline=False)
+        e.add_field(name="⚠️", value="**Pas de paiement = pas de billets.**\nEnvoie la preuve ici.", inline=False)
+        e.set_footer(text="CPL ACO")
+        await ctx.send(embed=e)
+    else:
+        if not claim_tracker:
+            await ctx.send("❌ Aucun claim enregistré.")
+            return
+        e = discord.Embed(title="📊 Résumé des claims", color=discord.Color.blue())
+        for uid, d in claim_tracker.items():
+            m = ctx.guild.get_member(uid)
+            n = m.mention if m else f"<@{uid}>"
+            e.add_field(name=n, value=f"🎟️ {d['tickets']} ticket(s) | 💶 {d['total_pas']}€", inline=False)
+        e.set_footer(text=f"PayPal : {PAYPAL_EMAIL}")
+        await ctx.send(embed=e)
+
+
+@bot.command(name="resetclaims")
+@commands.has_permissions(administrator=True)
+async def reset_claims(ctx, member: discord.Member = None):
+    global claim_tracker
+    if member:
+        if member.id in claim_tracker:
+            del claim_tracker[member.id]
+            await ctx.send(f"✅ Claims de {member.mention} remis à zéro.")
+        else:
+            await ctx.send(f"❌ {member.mention} n'a aucun claim.")
+    else:
+        claim_tracker = {}
+        await ctx.send("✅ Tous les claims remis à zéro.")
 
 
 @bot.event
@@ -263,22 +322,22 @@ async def on_raw_reaction_add(payload):
     if payload.member.bot:
         return
     if str(payload.emoji) == ROLE_EMOJI:
-        guild = bot.get_guild(payload.guild_id)
-        role = discord.utils.get(guild.roles, name=MEMBER_ROLE_NAME)
-        if role:
-            await payload.member.add_roles(role)
+        g = bot.get_guild(payload.guild_id)
+        r = discord.utils.get(g.roles, name=MEMBER_ROLE_NAME)
+        if r:
+            await payload.member.add_roles(r)
 
 
 @bot.event
 async def on_raw_reaction_remove(payload):
-    guild = bot.get_guild(payload.guild_id)
-    member = await guild.fetch_member(payload.user_id)
-    if member.bot:
+    g = bot.get_guild(payload.guild_id)
+    m = await g.fetch_member(payload.user_id)
+    if m.bot:
         return
     if str(payload.emoji) == ROLE_EMOJI:
-        role = discord.utils.get(guild.roles, name=MEMBER_ROLE_NAME)
-        if role:
-            await member.remove_roles(role)
+        r = discord.utils.get(g.roles, name=MEMBER_ROLE_NAME)
+        if r:
+            await m.remove_roles(r)
 
 
 bot.run(TOKEN)
