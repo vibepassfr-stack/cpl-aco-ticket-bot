@@ -143,7 +143,7 @@ class ClaimCartButton(discord.ui.View):
             if ar:
                 ow[ar] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True)
             cc = await cat.create_text_channel(name=claim_name, overwrites=ow)
-            welc = discord.Embed(title="🛒 Tes Claims - CPL ACO", description=f"Bienvenue {interaction.user.mention} !\n\nTous tes paniers claimés apparaîtront ici.\nChaque claim s'ajoute avec le PAS correspondant.\n\n💳 PayPal : `{PAYPAL_EMAIL}`\n⚠️ **Pas de paiement = pas de billets.**", color=discord.Color.blue())
+            welc = discord.Embed(title="🛒 Tes Claims - CPL ACO", description=f"Bienvenue {interaction.user.mention} !\n\nTous tes paniers claimés apparaîtront ici.\nChaque claim s'ajoute avec le PAS correspondant.\n\n💳 PayPal : `{PAYPAL_EMAIL}`", color=discord.Color.blue())
             welc.set_footer(text="CPL ACO - Claim System")
             await cc.send(embed=welc, view=CloseTicketButton())
             e = discord.Embed(title=f"🛒 Cart #{claim_num}", color=discord.Color.gold())
@@ -306,7 +306,6 @@ async def facture(ctx, member: discord.Member = None):
         e.add_field(name="💰 PAS unitaire", value=f"**{PAS_PRICE}**", inline=True)
         e.add_field(name="💶 Total à payer", value=f"**{d['total_pas']}€**", inline=False)
         e.add_field(name="💳 PayPal", value=f"📧 `{PAYPAL_EMAIL}`", inline=False)
-        e.add_field(name="⚠️", value="**Pas de paiement = pas de billets.**", inline=False)
         e.set_footer(text="CPL ACO")
         await ctx.send(embed=e)
     else:
