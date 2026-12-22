@@ -95,11 +95,16 @@ class ClaimCartButton(discord.ui.View):
             overwrites[admin_role] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True)
         claim_channel = await category.create_text_channel(name=f"claim-{interaction.user.name.lower()}", overwrites=overwrites)
         links_text = "\n".join(self.cart_links) if self.cart_links else "Aucun lien"
-        embed = discord.Embed(title="🛒 Cart Claim", description=f"**Claim par :** {interaction.user.mention}\n\n**Détails du panier :**\n{self.cart_data}\n\n**Lien du panier :**\n{links_text}\n\n**PAS (commission) : {PAS_PRICE} par place**\n\nUn admin va te contacter pour finaliser.", color=discord.Color.gold())
+        embed = discord.Embed(title="🛒 Cart Claim - CPL ACO", color=discord.Color.gold())
+        embed.add_field(name="👤 Claim par", value=interaction.user.mention, inline=False)
+        embed.add_field(name="📦 Détails du panier", value=self.cart_data or "N/A", inline=False)
+        embed.add_field(name="🔗 Lien du panier", value=links_text, inline=False)
+        embed.add_field(name="💰 PAS (commission)", value=f"**{PAS_PRICE} par place**", inline=False)
+        embed.add_field(name="📌 Infos", value="Un admin va te contacter pour finaliser le paiement du PAS et te transmettre les billets.", inline=False)
         embed.set_footer(text="CPL ACO - Claim System")
         await claim_channel.send(embed=embed, view=CloseTicketButton())
         button.disabled = True
-        button.label = f"Claimed par {interaction.user.name}"
+        button.label = f"✅ Claimed par {interaction.user.name}"
         button.style = discord.ButtonStyle.gray
         await interaction.message.edit(view=self)
         await interaction.response.send_message(f"✅ Cart claim ouvert : {claim_channel.mention}", ephemeral=True)
@@ -120,29 +125,66 @@ async def on_message(message):
     if message.channel.id == CART_ALL_CHANNEL_ID and (message.webhook_id or message.author.bot):
         original_content = message.content or ""
         all_links = extract_links(original_content)
-        cart_info = ""
+        event_name = ""
+        venue = ""
+        date = ""
+        category = ""
+        price = ""
+        qty = ""
+        tickets = ""
         for emb in message.embeds:
             if emb.title:
-                cart_info += f"**{emb.title}**\n"
+                event_name = emb.title
             for field in emb.fields:
-                if field.name.lower() not in ["lien du panier"]:
-                    cart_info += f"{field.name}: {field.value}\n"
-                else:
+                fn = field.name.lower().strip()
+                if fn == "event":
+                    event_name = field.value
+                elif fn == "venue":
+                    venue = field.value
+                elif fn == "date":
+                    date = field.value
+                elif "catégorie" in fn or "categorie" in fn:
+                    category = field.value
+                elif fn == "prix" or fn == "price":
+                    price = field.value
+                elif "quantité" in fn or "quantite" in fn or fn == "qty":
+                    qty = field.value
+                elif fn == "tickets":
+                    tickets = field.value
+                elif "lien" in fn:
                     all_links.extend(extract_links(str(field.value)))
             if emb.description:
                 all_links.extend(extract_links(emb.description))
-                clean_desc = hide_links(emb.description).strip()
-                if clean_desc:
-                    cart_info += clean_desc + "\n"
-        if not cart_info.strip():
-            cart_info = hide_links(original_content) or "Nouveau panier"
         try:
             await message.delete()
         except Exception:
             pass
-        embed = discord.Embed(title="🛒 Nouveau Panier", description=f"{cart_info}\n**PAS : {PAS_PRICE} par place**\n\nClique sur le bouton pour claim !", color=discord.Color.green())
+        embed = discord.Embed(color=0x2ecc71)
+        if event_name:
+            embed.title = f"🎫 {event_name}"
+        else:
+            embed.title = "🎫 Nouveau Panier"
+        desc_lines = []
+        if date:
+            desc_lines.append(f"📅 **Date :** {date}")
+        if venue:
+            desc_lines.append(f"📍 **Lieu :** {venue}")
+        if category:
+            desc_lines.append(f"🏷️ **Catégorie :** {category}")
+        if price:
+            desc_lines.append(f"💶 **Prix :** {price}")
+        if qty:
+            desc_lines.append(f"🔢 **Quantité :** {qty}")
+        if tickets:
+            desc_lines.append(f"🎟️ **Places :** {tickets}")
+        desc_lines.append("")
+        desc_lines.append(f"💰 **PAS : {PAS_PRICE} par place**")
+        desc_lines.append("")
+        desc_lines.append("⚠️ *En cliquant sur Claim Cart, tu t'engages à payer le PAS (commission) pour chaque place.*")
+        embed.description = "\n".join(desc_lines)
         embed.set_footer(text="CPL ACO")
-        view = ClaimCartButton(cart_data=cart_info, cart_links=all_links)
+        cart_data_str = "\n".join([l for l in desc_lines if l.strip()])
+        view = ClaimCartButton(cart_data=cart_data_str, cart_links=all_links)
         await message.channel.send(embed=embed, view=view)
         return
     await bot.process_commands(message)
