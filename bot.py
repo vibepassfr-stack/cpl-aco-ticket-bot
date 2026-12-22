@@ -6,6 +6,7 @@ import os
 TOKEN = os.environ["DISCORD_TOKEN"]
 TICKET_CATEGORY_NAME = "🎫 TICKET ACO"
 STAFF_ROLE_NAME = "Staff"
+MEMBER_ROLE_NAME = "Membre"
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -50,6 +51,23 @@ class CloseTicketButton(discord.ui.View):
         await asyncio.sleep(5)
         await interaction.channel.delete()
 
+class RoleButton(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+    @discord.ui.button(label="✅ Devenir Membre", style=discord.ButtonStyle.green, custom_id="get_member_role")
+    async def get_role(self, interaction, button):
+        guild = interaction.guild
+        role = discord.utils.get(guild.roles, name=MEMBER_ROLE_NAME)
+        if not role:
+            await interaction.response.send_message("❌ Le rôle Membre n'existe pas encore.", ephemeral=True)
+            return
+        if role in interaction.user.roles:
+            await interaction.user.remove_roles(role)
+            await interaction.response.send_message(f"❌ Rôle **{role.name}** retiré.", ephemeral=True)
+        else:
+            await interaction.user.add_roles(role)
+            await interaction.response.send_message(f"✅ Rôle **{role.name}** attribué !", ephemeral=True)
+
 @bot.command(name="ticket")
 @commands.has_permissions(administrator=True)
 async def setup_ticket(ctx):
@@ -58,6 +76,14 @@ async def setup_ticket(ctx):
     await ctx.message.delete()
     await ctx.send(embed=embed, view=TicketButton())
 
+@bot.command(name="roles")
+@commands.has_permissions(administrator=True)
+async def setup_roles(ctx):
+    embed = discord.Embed(title="👑 Rôles - CPL ACO", description="Clique sur le bouton ci-dessous pour obtenir le rôle **Membre**.\n\nRe-clique pour le retirer.", color=discord.Color.gold())
+    embed.set_footer(text="CPL ACO")
+    await ctx.message.delete()
+    await ctx.send(embed=embed, view=RoleButton())
+
 @bot.tree.command(name="ticket", description="Envoie le panel de tickets")
 @app_commands.checks.has_permissions(administrator=True)
 async def slash_ticket(interaction):
@@ -65,10 +91,18 @@ async def slash_ticket(interaction):
     embed.set_footer(text="CPL ACO")
     await interaction.response.send_message(embed=embed, view=TicketButton())
 
+@bot.tree.command(name="roles", description="Envoie le panel de rôles")
+@app_commands.checks.has_permissions(administrator=True)
+async def slash_roles(interaction):
+    embed = discord.Embed(title="👑 Rôles - CPL ACO", description="Clique sur le bouton ci-dessous pour obtenir le rôle **Membre**.\n\nRe-clique pour le retirer.", color=discord.Color.gold())
+    embed.set_footer(text="CPL ACO")
+    await interaction.response.send_message(embed=embed, view=RoleButton())
+
 @bot.event
 async def on_ready():
     bot.add_view(TicketButton())
     bot.add_view(CloseTicketButton())
+    bot.add_view(RoleButton())
     await bot.tree.sync()
     print(f"✅ Bot connecté en tant que {bot.user}")
 
