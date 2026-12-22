@@ -18,10 +18,33 @@ intents.reactions = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 
 URL_REGEX = re.compile(r'https?://\S+')
+EXPIRE_REGEX = re.compile(r'dans\s+(\d+)\s*(minutes?|min|secondes?|sec|heures?|h)', re.IGNORECASE)
 
 
 def extract_links(text):
     return URL_REGEX.findall(text)
+
+
+def parse_expire_seconds(text):
+    match = EXPIRE_REGEX.search(text)
+    if not match:
+        return None
+    value = int(match.group(1))
+    unit = match.group(2).lower()
+    if unit.startswith("h"):
+        return value * 3600
+    elif unit.startswith("s"):
+        return value
+    else:
+        return value * 60
+
+
+async def auto_delete(msg, seconds):
+    await asyncio.sleep(seconds)
+    try:
+        await msg.delete()
+    except Exception:
+        pass
 
 
 class TicketButton(discord.ui.View):
@@ -95,7 +118,7 @@ class ClaimCartButton(discord.ui.View):
         embed.add_field(name="👤 Claim par", value=interaction.user.mention, inline=False)
         embed.add_field(name="📦 Détails du panier", value=self.cart_data or "N/A", inline=False)
         embed.add_field(name="🔗 Lien du panier", value=links_text, inline=False)
-        embed.add_field(name="💰 PAS (commission)", value=f"**{PAS_PRICE} par ticket** (prix unitaire, pas pour le lot)", inline=False)
+        embed.add_field(name="💰 PAS (commission)", value=f"**{PAS_PRICE} par ticket** (prix par billet, pas pour le lot)", inline=False)
         embed.add_field(name="📌 Infos", value="Un admin va te contacter pour finaliser le paiement du PAS et te transmettre les billets.", inline=False)
         embed.set_footer(text="CPL ACO - Claim System")
         await claim_channel.send(embed=embed, view=CloseTicketButton())
@@ -128,29 +151,41 @@ async def on_message(message):
         price = ""
         qty = ""
         tickets = ""
+        expire_seconds = None
+        expire_text = ""
+        full_text = original_content
         for emb in message.embeds:
             if emb.title:
                 event_name = emb.title
             for field in emb.fields:
                 fn = field.name.lower().strip()
+                fv = str(field.value)
+                full_text += " " + fv
                 if fn == "event":
-                    event_name = field.value
+                    event_name = fv
                 elif fn == "venue":
-                    venue = field.value
+                    venue = fv
                 elif fn == "date":
-                    date = field.value
+                    date = fv
                 elif "catégorie" in fn or "categorie" in fn:
-                    category = field.value
+                    category = fv
                 elif fn == "prix" or fn == "price":
-                    price = field.value
+                    price = fv
                 elif "quantité" in fn or "quantite" in fn or fn == "qty":
-                    qty = field.value
+                    qty = fv
                 elif fn == "tickets":
-                    tickets = field.value
+                    tickets = fv
                 elif "lien" in fn:
-                    all_links.extend(extract_links(str(field.value)))
+                    all_links.extend(extract_links(fv))
+                elif "expire" in fn:
+                    expire_text = fv
             if emb.description:
                 all_links.extend(extract_links(emb.description))
+                full_text += " " + emb.description
+        if not expire_text:
+            expire_seconds = parse_expire_seconds(full_text)
+        else:
+            expire_seconds = parse_expire_seconds(expire_text)
         try:
             await message.delete()
         except Exception:
@@ -173,6 +208,12 @@ async def on_message(message):
             desc_lines.append(f"🔢 **Quantité :** {qty}")
         if tickets:
             desc_lines.append(f"🎟️ **Places :** {tickets}")
+        if expire_seconds:
+            mins = expire_seconds // 60
+            if mins > 0:
+                desc_lines.append(f"⏳ **Expire dans :** {mins} min")
+            else:
+                desc_lines.append(f"⏳ **Expire dans :** {expire_seconds} sec")
         desc_lines.append("")
         desc_lines.append(f"━━━━━━━━━━━━━━━━━━━━")
         desc_lines.append(f"💰 **PAS : {PAS_PRICE} par ticket**")
@@ -183,7 +224,9 @@ async def on_message(message):
         embed.set_footer(text="CPL ACO")
         cart_data_str = "\n".join([l for l in desc_lines if l.strip() and "━" not in l])
         view = ClaimCartButton(cart_data=cart_data_str, cart_links=all_links)
-        await message.channel.send(embed=embed, view=view)
+        bot_msg = await message.channel.send(embed=embed, view=view)
+        if expire_seconds and expire_seconds > 0:
+            asyncio.create_task(auto_delete(bot_msg, expire_seconds))
         return
     await bot.process_commands(message)
 
