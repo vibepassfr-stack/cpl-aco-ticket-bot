@@ -9,6 +9,7 @@ TICKET_CATEGORY_NAME = "🎫 TICKET ACO"
 MEMBER_ROLE_NAME = "Membre"
 ROLE_EMOJI = "🛒"
 PAS_PRICE = "10€"
+CART_ALL_CHANNEL_ID = 1584963621547413545
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -121,11 +122,18 @@ async def on_ready():
 async def on_message(message):
     if message.author == bot.user:
         return
-    if message.channel.name == "🛒・cart-all" and (message.webhook_id or message.author.bot):
+    if message.channel.id == CART_ALL_CHANNEL_ID and (message.webhook_id or message.author.bot):
         original_content = message.content or ""
         embeds_data = []
         for emb in message.embeds:
-            embeds_data.append(emb.description or "")
+            txt = ""
+            if emb.title:
+                txt += emb.title + "\n"
+            if emb.description:
+                txt += emb.description + "\n"
+            for field in emb.fields:
+                txt += f"{field.name}: {field.value}\n"
+            embeds_data.append(txt)
         safe_content = hide_links(original_content)
         safe_embeds = [hide_links(e) for e in embeds_data]
         cart_summary = safe_content
