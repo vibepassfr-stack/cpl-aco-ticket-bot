@@ -20,10 +20,6 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 URL_REGEX = re.compile(r'https?://\S+')
 
 
-def hide_links(text):
-    return URL_REGEX.sub('', text)
-
-
 def extract_links(text):
     return URL_REGEX.findall(text)
 
@@ -99,7 +95,7 @@ class ClaimCartButton(discord.ui.View):
         embed.add_field(name="👤 Claim par", value=interaction.user.mention, inline=False)
         embed.add_field(name="📦 Détails du panier", value=self.cart_data or "N/A", inline=False)
         embed.add_field(name="🔗 Lien du panier", value=links_text, inline=False)
-        embed.add_field(name="💰 PAS (commission)", value=f"**{PAS_PRICE} par place**", inline=False)
+        embed.add_field(name="💰 PAS (commission)", value=f"**{PAS_PRICE} par ticket** (prix unitaire, pas pour le lot)", inline=False)
         embed.add_field(name="📌 Infos", value="Un admin va te contacter pour finaliser le paiement du PAS et te transmettre les billets.", inline=False)
         embed.set_footer(text="CPL ACO - Claim System")
         await claim_channel.send(embed=embed, view=CloseTicketButton())
@@ -172,18 +168,20 @@ async def on_message(message):
         if category:
             desc_lines.append(f"🏷️ **Catégorie :** {category}")
         if price:
-            desc_lines.append(f"💶 **Prix :** {price}")
+            desc_lines.append(f"💶 **Prix du billet :** {price}")
         if qty:
             desc_lines.append(f"🔢 **Quantité :** {qty}")
         if tickets:
             desc_lines.append(f"🎟️ **Places :** {tickets}")
         desc_lines.append("")
-        desc_lines.append(f"💰 **PAS : {PAS_PRICE} par place**")
+        desc_lines.append(f"━━━━━━━━━━━━━━━━━━━━")
+        desc_lines.append(f"💰 **PAS : {PAS_PRICE} par ticket**")
+        desc_lines.append(f"*(prix par billet, pas pour le lot)*")
         desc_lines.append("")
-        desc_lines.append("⚠️ *En cliquant sur Claim Cart, tu t'engages à payer le PAS (commission) pour chaque place.*")
+        desc_lines.append("⚠️ **En cliquant sur Claim Cart, tu t'engages à payer le PAS pour chaque billet du panier.**")
         embed.description = "\n".join(desc_lines)
         embed.set_footer(text="CPL ACO")
-        cart_data_str = "\n".join([l for l in desc_lines if l.strip()])
+        cart_data_str = "\n".join([l for l in desc_lines if l.strip() and "━" not in l])
         view = ClaimCartButton(cart_data=cart_data_str, cart_links=all_links)
         await message.channel.send(embed=embed, view=view)
         return
@@ -214,7 +212,7 @@ async def setup_roles(ctx):
 async def set_pas(ctx, *, price: str):
     global PAS_PRICE
     PAS_PRICE = price
-    await ctx.send(f"✅ PAS mis à jour : **{PAS_PRICE}** par place")
+    await ctx.send(f"✅ PAS mis à jour : **{PAS_PRICE}** par ticket")
 
 
 @bot.event
