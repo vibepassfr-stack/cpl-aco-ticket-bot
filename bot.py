@@ -2,6 +2,7 @@ import discord
 from discord.ext import commands
 import os
 import asyncio
+import re
 
 TOKEN = os.environ.get("DISCORD_TOKEN")
 TICKET_CATEGORY_NAME = "🎫 TICKET ACO"
@@ -14,6 +15,16 @@ intents.message_content = True
 intents.members = True
 intents.reactions = True
 bot = commands.Bot(command_prefix="!", intents=intents)
+
+URL_REGEX = re.compile(r'https?://\S+')
+
+
+def hide_links(text):
+    return URL_REGEX.sub('[lien masqué]', text)
+
+
+def extract_links(text):
+    return URL_REGEX.findall(text)
 
 
 class TicketButton(discord.ui.View):
@@ -58,8 +69,10 @@ class CloseTicketButton(discord.ui.View):
 
 
 class ClaimCartButton(discord.ui.View):
-    def __init__(self):
+    def __init__(self, original_content="", original_embeds_data=None):
         super().__init__(timeout=None)
+        self.original_content = original_content
+        self.original_embeds_data = original_embeds_data or []
 
     @discord.ui.button(label="🛒 Claim Cart", style=discord.ButtonStyle.green, custom_id="claim_cart")
     async def claim_cart(self, interaction, button):
@@ -80,13 +93,13 @@ class ClaimCartButton(discord.ui.View):
         if admin_role:
             overwrites[admin_role] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True)
         claim_channel = await category.create_text_channel(name=f"claim-{interaction.user.name.lower()}", overwrites=overwrites)
-        cart_info = ""
-        if interaction.message.embeds:
-            for e in interaction.message.embeds:
-                cart_info += (e.description or "") + "\n"
-        if not cart_info.strip():
-            cart_info = interaction.message.content or "Pas de détails"
-        embed = discord.Embed(title="🛒 Cart Claim", description=f"**Claim par :** {interaction.user.mention}\n\n**Panier :**\n{cart_info}\n\n**PAS (commission) : {PAS_PRICE} par place**\n\nUn admin va te contacter pour finaliser.", color=discord.Color.gold())
+        full_info = self.original_content
+        all_links = extract_links(full_info)
+        for emb_data in self.original_embeds_data:
+            all_links.extend(extract_links(emb_data))
+            full_info += "\n" + emb_data
+        links_text = "\n".join(all_links) if all_links else "Aucun lien"
+        embed = discord.Embed(title="🛒 Cart Claim", description=f"**Claim par :** {interaction.user.mention}\n\n**Panier :**\n{full_info}\n\n**Liens :**\n{links_text}\n\n**PAS (commission) : {PAS_PRICE} par place**\n\nUn admin va te contacter pour finaliser.", color=discord.Color.gold())
         embed.set_footer(text="CPL ACO - Claim System")
         await claim_channel.send(embed=embed, view=CloseTicketButton())
         button.disabled = True
@@ -108,9 +121,24 @@ async def on_ready():
 async def on_message(message):
     if message.author == bot.user:
         return
-    cart_channel_name = "🛒・cart-all"
-    if message.channel.name == cart_channel_name and (message.webhook_id or message.author.bot):
-        await message.reply(view=ClaimCartButton())
+    if message.channel.name == "🛒・cart-all" and (message.webhook_id or message.author.bot):
+        original_content = message.content or ""
+        embeds_data = []
+        for emb in message.embeds:
+            embeds_data.append(emb.description or "")
+        safe_content = hide_links(original_content)
+        safe_embeds = [hide_links(e) for e in embeds_data]
+        cart_summary = safe_content
+        for se in safe_embeds:
+            if se.strip():
+                cart_summary += "\n" + se
+        if not cart_summary.strip():
+            cart_summary = "Nouveau panier disponible"
+        embed = discord.Embed(title="🛒 Nouveau Panier Disponible", description=f"{cart_summary}\n\n**PAS : {PAS_PRICE} par place**\n\nClique sur le bouton pour claim ce cart !", color=discord.Color.green())
+        embed.set_footer(text="CPL ACO")
+        view = ClaimCartButton(original_content=original_content, original_embeds_data=embeds_data)
+        await message.reply(embed=embed, view=view)
+        return
     await bot.process_commands(message)
 
 
