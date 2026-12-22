@@ -2,12 +2,15 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 import os
+import asyncio
 
 TOKEN = os.environ["DISCORD_TOKEN"]
 TICKET_CATEGORY_NAME = "🎫 TICKET ACO"
+CART_CHANNEL_NAME = "🛒・cart-all"
 STAFF_ROLE_NAME = "Staff"
 MEMBER_ROLE_NAME = "Membre"
 ROLE_EMOJI = "🛒"
+PAS_PRICE = "10€"
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -51,9 +54,71 @@ class CloseTicketButton(discord.ui.View):
     async def close_ticket(self, interaction, button):
         embed = discord.Embed(title="🔒 Ticket fermé", description=f"Ticket fermé par {interaction.user.mention}.\nCe salon sera supprimé dans 5 secondes.", color=discord.Color.red())
         await interaction.response.send_message(embed=embed)
-        import asyncio
         await asyncio.sleep(5)
         await interaction.channel.delete()
+
+class ClaimCartButton(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+    @discord.ui.button(label="🛒 Claim Cart", style=discord.ButtonStyle.green, custom_id="claim_cart")
+    async def claim_cart(self, interaction, button):
+        guild = interaction.guild
+        category = discord.utils.get(guild.categories, name=TICKET_CATEGORY_NAME)
+        if not category:
+            category = await guild.create_category(TICKET_CATEGORY_NAME)
+        for channel in guild.text_channels:
+            if channel.name == f"claim-{interaction.user.name.lower().replace(' ', '-')}":
+                await interaction.response.send_message(f"❌ Tu as déjà un claim ouvert : {channel.mention}", ephemeral=True)
+                return
+        overwrites = {
+            guild.default_role: discord.PermissionOverwrite(view_channel=False),
+            interaction.user: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, attach_files=True, embed_links=True),
+            guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True)
+        }
+        admin_role = discord.utils.get(guild.roles, name="ADMIN")
+        if admin_role:
+            overwrites[admin_role] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True)
+        claim_channel = await category.create_text_channel(name=f"claim-{interaction.user.name.lower()}", overwrites=overwrites)
+        cart_info = ""
+        if interaction.message.embeds:
+            cart_info = interaction.message.embeds[0].description or "Pas de détails"
+        else:
+            cart_info = interaction.message.content or "Pas de détails"
+        embed = discord.Embed(title="🛒 Cart Claim", description=f"**Claim par :** {interaction.user.mention}\n\n**Panier :**\n{cart_info}\n\n**PAS (commission) : {PAS_PRICE} par place**\n\nUn admin va te contacter pour finaliser.", color=discord.Color.gold())
+        embed.set_footer(text="CPL ACO - Claim System")
+        await claim_channel.send(embed=embed, view=CloseTicketButton())
+        button.disabled = True
+        button.label = f"🛒 Claimed par {interaction.user.name}"
+        button.style = discord.ButtonStyle.gray
+        await interaction.message.edit(view=self)
+        await interaction.response.send_message(f"✅ Cart claim ouvert : {claim_channel.mention}", ephemeral=True)
+
+class RoleButton(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+    @discord.ui.button(label="✅ Devenir Membre", style=discord.ButtonStyle.green, custom_id="get_member_role")
+    async def get_role(self, interaction, button):
+        guild = interaction.guild
+        role = discord.utils.get(guild.roles, name=MEMBER_ROLE_NAME)
+        if not role:
+            await interaction.response.send_message("❌ Le rôle Membre n'existe pas.", ephemeral=True)
+            return
+        if role in interaction.user.roles:
+            await interaction.user.remove_roles(role)
+            await interaction.response.send_message(f"❌ Rôle **{role.name}** retiré.", ephemeral=True)
+        else:
+            await interaction.user.add_roles(role)
+            await interaction.response.send_message(f"✅ Rôle **{role.name}** attribué !", ephemeral=True)
+
+@bot.event
+async def on_message(message):
+    if message.author == bot.user:
+        return
+    if message.channel.name == CART_CHANNEL_NAME.replace("🛒・", ""):
+        if message.webhook_id or message.author.bot:
+            await message.reply(view=ClaimCartButton())
+            return
+    await bot.process_commands(message)
 
 @bot.command(name="ticket")
 @commands.has_permissions(administrator=True)
@@ -73,6 +138,13 @@ async def setup_roles(ctx):
     msg = await ctx.send(embed=embed)
     await msg.add_reaction(ROLE_EMOJI)
     role_message_id = msg.id
+
+@bot.command(name="setpas")
+@commands.has_permissions(administrator=True)
+async def set_pas(ctx, price: str):
+    global PAS_PRICE
+    PAS_PRICE = price
+    await ctx.send(f"✅ PAS mis à jour : **{PAS_PRICE}** par place")
 
 @bot.event
 async def on_raw_reaction_add(payload):
@@ -106,6 +178,7 @@ async def slash_ticket(interaction):
 async def on_ready():
     bot.add_view(TicketButton())
     bot.add_view(CloseTicketButton())
+    bot.add_view(ClaimCartButton())
     await bot.tree.sync()
     print(f"✅ Bot connecté en tant que {bot.user}")
 
