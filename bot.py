@@ -62,9 +62,9 @@ class TicketButton(discord.ui.View):
             if ch.name == f"ticket-{interaction.user.name.lower().replace(' ', '-')}":
                 await interaction.response.send_message(f"❌ Tu as déjà un ticket ouvert : {ch.mention}", ephemeral=True)
                 return
-        category = discord.utils.get(guild.categories, name=TICKET_CATEGORY_NAME)
-        if not category:
-            category = await guild.create_category(TICKET_CATEGORY_NAME)
+        cat = discord.utils.get(guild.categories, name=TICKET_CATEGORY_NAME)
+        if not cat:
+            cat = await guild.create_category(TICKET_CATEGORY_NAME)
         ow = {
             guild.default_role: discord.PermissionOverwrite(view_channel=False),
             interaction.user: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, attach_files=True, embed_links=True),
@@ -73,7 +73,7 @@ class TicketButton(discord.ui.View):
         ar = discord.utils.get(guild.roles, name="ADMIN")
         if ar:
             ow[ar] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True)
-        tc = await category.create_text_channel(name=f"ticket-{interaction.user.name.lower()}", overwrites=ow)
+        tc = await cat.create_text_channel(name=f"ticket-{interaction.user.name.lower()}", overwrites=ow)
         e = discord.Embed(title="🎟️ Ticket ouvert", description=f"Bienvenue {interaction.user.mention} !\n\nDécris ta demande ici.\n\n🔒 pour fermer.", color=discord.Color.green())
         e.set_footer(text="CPL ACO")
         await tc.send(embed=e, view=CloseTicketButton())
@@ -105,19 +105,12 @@ class ClaimCartButton(discord.ui.View):
         cat = discord.utils.get(guild.categories, name=TICKET_CATEGORY_NAME)
         if not cat:
             cat = await guild.create_category(TICKET_CATEGORY_NAME)
+        claim_name = f"claim-{interaction.user.name.lower().replace(' ', '-')}"
+        existing = None
         for ch in guild.text_channels:
-            if ch.name == f"claim-{interaction.user.name.lower().replace(' ', '-')}":
-                await interaction.response.send_message(f"❌ Tu as déjà un claim ouvert : {ch.mention}", ephemeral=True)
-                return
-        ow = {
-            guild.default_role: discord.PermissionOverwrite(view_channel=False),
-            interaction.user: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, attach_files=True, embed_links=True),
-            guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True),
-        }
-        ar = discord.utils.get(guild.roles, name="ADMIN")
-        if ar:
-            ow[ar] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True)
-        cc = await cat.create_text_channel(name=f"claim-{interaction.user.name.lower()}", overwrites=ow)
+            if ch.name == claim_name:
+                existing = ch
+                break
         lt = "\n".join(self.cart_links) if self.cart_links else "Aucun lien"
         tp = PAS_AMOUNT * self.ticket_qty
         uid = interaction.user.id
@@ -125,20 +118,47 @@ class ClaimCartButton(discord.ui.View):
             claim_tracker[uid] = {"tickets": 0, "total_pas": 0}
         claim_tracker[uid]["tickets"] += self.ticket_qty
         claim_tracker[uid]["total_pas"] += tp
-        e = discord.Embed(title="🛒 Cart Claim - CPL ACO", color=discord.Color.gold())
-        e.add_field(name="👤 Claim par", value=interaction.user.mention, inline=False)
-        e.add_field(name="📦 Détails", value=self.cart_data or "N/A", inline=False)
-        e.add_field(name="🔗 Lien du panier", value=lt, inline=False)
-        e.add_field(name="💰 PAS à payer", value=f"**{PAS_PRICE} x {self.ticket_qty} ticket(s) = {tp}€**\n*(par billet, pas pour le lot)*", inline=False)
-        e.add_field(name="💳 Paiement", value=f"Envoie **{tp}€** sur PayPal à :\n📧 `{PAYPAL_EMAIL}`\n\nEnvoie la preuve de paiement ici.", inline=False)
-        e.add_field(name="⚠️", value="**Pas de paiement = pas de billets.**", inline=False)
-        e.set_footer(text="CPL ACO - Claim System")
-        await cc.send(embed=e, view=CloseTicketButton())
-        button.disabled = True
-        button.label = f"✅ Claimed par {interaction.user.name}"
-        button.style = discord.ButtonStyle.gray
-        await interaction.message.edit(view=self)
-        await interaction.response.send_message(f"✅ Cart claim ouvert : {cc.mention}", ephemeral=True)
+        claim_num = claim_tracker[uid]["tickets"] // self.ticket_qty
+        if existing:
+            e = discord.Embed(title=f"🛒 Nouveau Cart #{claim_num}", color=discord.Color.orange())
+            e.add_field(name="📦 Détails", value=self.cart_data or "N/A", inline=False)
+            e.add_field(name="🔗 Lien du panier", value=lt, inline=False)
+            e.add_field(name="💰 PAS pour ce panier", value=f"**{PAS_PRICE} x {self.ticket_qty} = {tp}€**", inline=False)
+            e.add_field(name="💶 Total cumulé", value=f"**{claim_tracker[uid]['total_pas']}€** ({claim_tracker[uid]['tickets']} tickets au total)", inline=False)
+            e.add_field(name="💳 Paiement", value=f"📧 `{PAYPAL_EMAIL}`", inline=False)
+            e.set_footer(text="CPL ACO - Claim System")
+            await existing.send(embed=e)
+            button.disabled = True
+            button.label = f"✅ Claimed par {interaction.user.name}"
+            button.style = discord.ButtonStyle.gray
+            await interaction.message.edit(view=self)
+            await interaction.response.send_message(f"✅ Cart ajouté à ton claim : {existing.mention}", ephemeral=True)
+        else:
+            ow = {
+                guild.default_role: discord.PermissionOverwrite(view_channel=False),
+                interaction.user: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, attach_files=True, embed_links=True),
+                guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True),
+            }
+            ar = discord.utils.get(guild.roles, name="ADMIN")
+            if ar:
+                ow[ar] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True)
+            cc = await cat.create_text_channel(name=claim_name, overwrites=ow)
+            welc = discord.Embed(title="🛒 Tes Claims - CPL ACO", description=f"Bienvenue {interaction.user.mention} !\n\nTous tes paniers claimés apparaîtront ici.\nChaque claim s'ajoute avec le PAS correspondant.\n\n💳 PayPal : `{PAYPAL_EMAIL}`\n⚠️ **Pas de paiement = pas de billets.**", color=discord.Color.blue())
+            welc.set_footer(text="CPL ACO - Claim System")
+            await cc.send(embed=welc, view=CloseTicketButton())
+            e = discord.Embed(title=f"🛒 Cart #{claim_num}", color=discord.Color.gold())
+            e.add_field(name="📦 Détails", value=self.cart_data or "N/A", inline=False)
+            e.add_field(name="🔗 Lien du panier", value=lt, inline=False)
+            e.add_field(name="💰 PAS pour ce panier", value=f"**{PAS_PRICE} x {self.ticket_qty} = {tp}€**", inline=False)
+            e.add_field(name="💶 Total cumulé", value=f"**{claim_tracker[uid]['total_pas']}€** ({claim_tracker[uid]['tickets']} tickets au total)", inline=False)
+            e.add_field(name="💳 Paiement", value=f"📧 `{PAYPAL_EMAIL}`", inline=False)
+            e.set_footer(text="CPL ACO - Claim System")
+            await cc.send(embed=e)
+            button.disabled = True
+            button.label = f"✅ Claimed par {interaction.user.name}"
+            button.style = discord.ButtonStyle.gray
+            await interaction.message.edit(view=self)
+            await interaction.response.send_message(f"✅ Claim ouvert : {cc.mention}", ephemeral=True)
 
 
 @bot.event
@@ -286,7 +306,7 @@ async def facture(ctx, member: discord.Member = None):
         e.add_field(name="💰 PAS unitaire", value=f"**{PAS_PRICE}**", inline=True)
         e.add_field(name="💶 Total à payer", value=f"**{d['total_pas']}€**", inline=False)
         e.add_field(name="💳 PayPal", value=f"📧 `{PAYPAL_EMAIL}`", inline=False)
-        e.add_field(name="⚠️", value="**Pas de paiement = pas de billets.**\nEnvoie la preuve ici.", inline=False)
+        e.add_field(name="⚠️", value="**Pas de paiement = pas de billets.**", inline=False)
         e.set_footer(text="CPL ACO")
         await ctx.send(embed=e)
     else:
